@@ -1,337 +1,253 @@
+#!/usr/bin/env python3
+"""Round-robin iterated Prisoner's Dilemma tournament with ELO rankings."""
+
+from __future__ import annotations
+
 import random
-import matplotlib.pyplot as plt
-import numpy as np
 from collections import defaultdict
-import math
+from typing import Type
+
+import matplotlib.pyplot as plt
+
 
 class Player:
-    def __init__(self):
-        self.last_action = None
-        self.score = 0  # Initialize score
-        self.elo_rating = 1200  # Starting ELO rating
-        
-    def update_score(self, reward):
-        self.score += reward
-    
-    def reset_score(self):
+    def __init__(self) -> None:
+        self.last_action: str | None = None
         self.score = 0
+        self.elo_rating = 1200.0
+
+    def update_score(self, reward: int) -> None:
+        self.score += reward
+
+    def choose_action(self, opponents: list[Player]) -> str:
+        raise NotImplementedError
+
+    def reset_for_match(self) -> None:
+        self.score = 0
+        self.last_action = None
+        if hasattr(self, "triggered"):
+            self.triggered = False
+        if hasattr(self, "defect_count"):
+            self.defect_count = 0
+
 
 class HumanPlayer(Player):
-    def __init__(self):
-        super().__init__()
-        
-    def choose_action(self, opponents):
-        print(f"\n--- Your turn ---")
-        print(f"Your current score: {self.score}")
+    def choose_action(self, opponents: list[Player]) -> str:
+        print(f"\nYour current score: {self.score}")
         print("Opponents' last actions:")
-        for i, opponent in enumerate(opponents):
-            last_action = opponent.last_action if opponent.last_action else "None (first round)"
-            print(f"  Opponent {i+1} ({type(opponent).__name__}): {last_action}")
-        
+        for i, opponent in enumerate(opponents, 1):
+            action = opponent.last_action or "None (first round)"
+            print(f"  Opponent {i} ({type(opponent).__name__}): {action}")
         while True:
-            choice = input("Choose your action (c for cooperate, d for defect): ").lower().strip()
-            if choice in ['c', 'cooperate']:
-                return 'cooperate'
-            elif choice in ['d', 'defect']:
-                return 'defect'
-            else:
-                print("Invalid input. Please enter 'c' for cooperate or 'd' for defect.")
+            choice = input("Choose your action (c/cooperate or d/defect): ").lower().strip()
+            if choice in ("c", "cooperate"):
+                return "cooperate"
+            if choice in ("d", "defect"):
+                return "defect"
+            print("Invalid choice. Enter 'c' or 'd'.")
+
 
 class TitForTatPlayer(Player):
-    def __init__(self):
-        super().__init__()
-        
-    def choose_action(self, opponents):
-        for opponent in opponents:
-            if opponent.last_action == 'defect':
-                return "defect" 
-        return 'cooperate'
+    def choose_action(self, opponents: list[Player]) -> str:
+        return "defect" if any(p.last_action == "defect" for p in opponents) else "cooperate"
 
-class TitForTatMixedPlayer(Player):  # Fixed typo in class name
-    def __init__(self):
-        super().__init__()
-        
-    def choose_action(self, opponents):
-        n_defect = 0
-        n_cooperate = 0
-        for opponent in opponents:
-            if opponent.last_action == 'defect':
-                n_defect += 1
-            elif opponent.last_action == 'cooperate':  # Fixed logic
-                n_cooperate += 1
-        if n_cooperate >= n_defect:
-            return "cooperate"
-        else:
-            return "defect"
+
+class TitForTatMixedPlayer(Player):
+    def choose_action(self, opponents: list[Player]) -> str:
+        defectors = sum(p.last_action == "defect" for p in opponents)
+        cooperators = sum(p.last_action == "cooperate" for p in opponents)
+        return "cooperate" if cooperators >= defectors else "defect"
+
 
 class RandomPlayer(Player):
-    def __init__(self):
-        super().__init__()
-        
-    def choose_action(self, opponents):  # Fixed parameter
-        return random.choice(["cooperate", "defect"])
-    
+    def choose_action(self, opponents: list[Player]) -> str:
+        return random.choice(("cooperate", "defect"))
+
+
 class GrimTriggerPlayer(Player):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.triggered = False
-        
-    def choose_action(self, opponents):
-        for opponent in opponents:
-            if opponent.last_action == 'defect':  # Fixed logic and typo
-                self.triggered = True
-                return 'defect'
-        if self.triggered:
-            return 'defect'
-        return 'cooperate'
+
+    def choose_action(self, opponents: list[Player]) -> str:
+        if any(p.last_action == "defect" for p in opponents):
+            self.triggered = True
+        return "defect" if self.triggered else "cooperate"
+
 
 class GrimTriggerMixPlayer(Player):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.triggered = False
         self.defect_count = 0
-        
-    def choose_action(self, opponents):
-        limit = 3
-        for opponent in opponents:
-            if opponent.last_action == 'defect':
-                self.defect_count += 1
-                if self.defect_count >= limit:
-                    self.triggered = True
-                    
-        if self.triggered:
-            return 'defect'
-        return 'cooperate'
+
+    def choose_action(self, opponents: list[Player]) -> str:
+        self.defect_count += sum(p.last_action == "defect" for p in opponents)
+        if self.defect_count >= 3:
+            self.triggered = True
+        return "defect" if self.triggered else "cooperate"
+
 
 class ForgivingTitForTatPlayer(Player):
-    def __init__(self):
-        super().__init__()
-        
-    def choose_action(self, opponents):
-        n = len(opponents)  # Fixed variable name
-        cooperate_count = 0
-        for opponent in opponents:
-            if opponent.last_action == 'cooperate':
-                cooperate_count += 1  # Fixed operator
-                
-        if cooperate_count > n / 5:
+    def choose_action(self, opponents: list[Player]) -> str:
+        if not opponents:
             return "cooperate"
-        elif any(opponent.last_action == 'defect' for opponent in opponents):
-            return "defect"
-        return "cooperate"
+        cooperative_rate = sum(p.last_action == "cooperate" for p in opponents) / len(opponents)
+        return "cooperate" if cooperative_rate >= 0.8 else "defect"
+
 
 class RuthlessTitForTatPlayer(Player):
-    def __init__(self):
-        super().__init__()
-        
-    def choose_action(self, opponents):
-        n = len(opponents)  # Fixed variable name
-        cooperate_count = 0
-        for opponent in opponents:
-            if opponent.last_action == 'cooperate':
-                cooperate_count += 1  # Fixed operator
-                
-        if cooperate_count > n / 5:
-            return "defect"
-        elif any(opponent.last_action == 'defect' for opponent in opponents):
-            return "defect"
-        return random.choice(["cooperate", "defect"])
+    def choose_action(self, opponents: list[Player]) -> str:
+        return "defect" if any(p.last_action == "defect" for p in opponents) else "cooperate"
 
-class SuperForgivingPlayer(Player):  # Fixed inheritance
-    def __init__(self):
-        super().__init__()
-        
-    def choose_action(self, opponents):
+
+class SuperForgivingPlayer(Player):
+    def choose_action(self, opponents: list[Player]) -> str:
         return "cooperate"
 
-class SuperUnforgivingPlayer(Player):  # Fixed inheritance and name
-    def __init__(self):
-        super().__init__()
-        
-    def choose_action(self, opponents):
+
+class SuperUnforgivingPlayer(Player):
+    def choose_action(self, opponents: list[Player]) -> str:
         return "defect"
 
+
+# Retain the prior class spelling as an alias for existing callers.
+SuperUnForgivingPlayer = SuperUnforgivingPlayer
+
+
 class ELOSystem:
-    def __init__(self, k_factor=32):
+    def __init__(self, k_factor: float = 32) -> None:
         self.k_factor = k_factor
-        
-    def expected_score(self, rating_a, rating_b):
-        return 1 / (1 + 10**((rating_b - rating_a) / 400))
-    
-    def update_ratings(self, player_a, player_b, score_a):
-        """Update ELO ratings based on match result
-        score_a: 1 if player_a wins, 0.5 for tie, 0 if player_b wins"""
+
+    @staticmethod
+    def expected_score(rating_a: float, rating_b: float) -> float:
+        return 1 / (1 + 10 ** ((rating_b - rating_a) / 400))
+
+    def update_ratings(self, player_a: Player, player_b: Player, score_a: float) -> None:
         expected_a = self.expected_score(player_a.elo_rating, player_b.elo_rating)
         expected_b = self.expected_score(player_b.elo_rating, player_a.elo_rating)
-        
         player_a.elo_rating += self.k_factor * (score_a - expected_a)
         player_b.elo_rating += self.k_factor * ((1 - score_a) - expected_b)
 
-def play_match(player1, player2, rounds=100):
-    """Play a match between two players and return the winner"""
-    # Reset scores for this match
-    player1.reset_score()
-    player2.reset_score()
-    
-    # Reset any internal state
-    if hasattr(player1, 'triggered'):
-        player1.triggered = False
-    if hasattr(player2, 'triggered'):
-        player2.triggered = False
-    if hasattr(player1, 'defect_count'):
-        player1.defect_count = 0
-    if hasattr(player2, 'defect_count'):
-        player2.defect_count = 0
-    
-    for round_num in range(rounds):
-        # Get actions
+
+def play_match(player1: Player, player2: Player, rounds: int = 100) -> float:
+    """Play a match and return 1 for a win, 0.5 for a tie, or 0 for a loss."""
+    if rounds < 1:
+        raise ValueError("rounds must be positive")
+    player1.reset_for_match()
+    player2.reset_for_match()
+
+    payoffs = {
+        ("cooperate", "cooperate"): (3, 3),
+        ("cooperate", "defect"): (0, 5),
+        ("defect", "cooperate"): (5, 0),
+        ("defect", "defect"): (1, 1),
+    }
+    for round_number in range(1, rounds + 1):
+        # Both strategies choose from the previous round's actions.
         action1 = player1.choose_action([player2])
         action2 = player2.choose_action([player1])
-        
-        # Calculate rewards
-        if action1 == 'cooperate' and action2 == 'cooperate':
-            reward1, reward2 = 3, 3
-        elif action1 == 'cooperate' and action2 == 'defect':
-            reward1, reward2 = 0, 5
-        elif action1 == 'defect' and action2 == 'cooperate':
-            reward1, reward2 = 5, 0
-        else:  # Both defect
-            reward1, reward2 = 1, 1
-            
+        reward1, reward2 = payoffs[(action1, action2)]
         player1.update_score(reward1)
         player2.update_score(reward2)
-        
-        # Update last actions
-        player1.last_action = action1
-        player2.last_action = action2
-        
-        # Show round results for human player
+        player1.last_action, player2.last_action = action1, action2
+
         if isinstance(player1, HumanPlayer) or isinstance(player2, HumanPlayer):
-            print(f"Round {round_num + 1}: "
-                  f"{type(player1).__name__} ({action1}) vs "
-                  f"{type(player2).__name__} ({action2}) | "
-                  f"Scores: {player1.score} vs {player2.score}")
-    
-    # Determine winner (1 for player1, 0.5 for tie, 0 for player2)
+            print(
+                f"Round {round_number}: {type(player1).__name__} ({action1}) vs "
+                f"{type(player2).__name__} ({action2}) | "
+                f"Scores: {player1.score} vs {player2.score}"
+            )
+
     if player1.score > player2.score:
         return 1.0
-    elif player1.score < player2.score:
+    if player1.score < player2.score:
         return 0.0
-    else:
-        return 0.5
+    return 0.5
 
-def run_tournament(player_classes, include_human=False, matches_per_pair=5):
-    """Run a round-robin tournament with ELO rankings"""
+
+def run_tournament(
+    player_classes: list[Type[Player]], include_human: bool = False, matches_per_pair: int = 5
+) -> tuple[list[Player], dict[str, dict[str, int]]]:
+    """Run a round robin and return player instances and aggregate results."""
+    if matches_per_pair < 1:
+        raise ValueError("matches_per_pair must be positive")
+
+    players: list[Player] = [HumanPlayer()] if include_human else []
+    players.extend(player_class() for player_class in player_classes)
+    results: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"wins": 0, "losses": 0, "ties": 0, "total_score": 0}
+    )
     elo_system = ELOSystem()
-    
-    # Create players
-    players = []
-    if include_human:
-        players.append(HumanPlayer())
-    
-    for player_class in player_classes:
-        players.append(player_class())
-    
-    # Tournament results
-    results = defaultdict(lambda: {'wins': 0, 'losses': 0, 'ties': 0, 'total_score': 0})
-    
-    print(f"\n=== Starting Tournament ===")
-    print(f"Players: {[type(p).__name__ for p in players]}")
-    print(f"Matches per pair: {matches_per_pair}")
-    
-    # Play all pairs
     total_matches = len(players) * (len(players) - 1) // 2 * matches_per_pair
     match_count = 0
-    
+
+    print("\n=== Starting Tournament ===")
+    print(f"Players: {[type(player).__name__ for player in players]}")
+    print(f"Matches per pair: {matches_per_pair}")
+
     for i, player1 in enumerate(players):
-        for j, player2 in enumerate(players):
-            if i < j:  # Avoid duplicate matches
-                for match_num in range(matches_per_pair):
-                    match_count += 1
-                    print(f"\nMatch {match_count}/{total_matches}: "
-                          f"{type(player1).__name__} vs {type(player2).__name__} "
-                          f"(Game {match_num + 1})")
-                    
-                    score = play_match(player1, player2)
-                    
-                    # Update ELO ratings
-                    elo_system.update_ratings(player1, player2, score)
-                    
-                    # Update results
-                    p1_name = type(player1).__name__
-                    p2_name = type(player2).__name__
-                    
-                    results[p1_name]['total_score'] += player1.score
-                    results[p2_name]['total_score'] += player2.score
-                    
-                    if score == 1.0:
-                        results[p1_name]['wins'] += 1
-                        results[p2_name]['losses'] += 1
-                    elif score == 0.0:
-                        results[p2_name]['wins'] += 1
-                        results[p1_name]['losses'] += 1
-                    else:
-                        results[p1_name]['ties'] += 1
-                        results[p2_name]['ties'] += 1
-                    
-                    print(f"Result: {type(player1).__name__} {player1.score} - "
-                          f"{player2.score} {type(player2).__name__}")
-                    print(f"ELO Ratings: {type(player1).__name__}: {player1.elo_rating:.1f}, "
-                          f"{type(player2).__name__}: {player2.elo_rating:.1f}")
-    
+        for player2 in players[i + 1 :]:
+            for match_number in range(1, matches_per_pair + 1):
+                match_count += 1
+                print(
+                    f"\nMatch {match_count}/{total_matches}: "
+                    f"{type(player1).__name__} vs {type(player2).__name__} "
+                    f"(Game {match_number})"
+                )
+                outcome = play_match(player1, player2)
+                elo_system.update_ratings(player1, player2, outcome)
+                name1, name2 = type(player1).__name__, type(player2).__name__
+                results[name1]["total_score"] += player1.score
+                results[name2]["total_score"] += player2.score
+                if outcome == 1.0:
+                    results[name1]["wins"] += 1
+                    results[name2]["losses"] += 1
+                elif outcome == 0.0:
+                    results[name2]["wins"] += 1
+                    results[name1]["losses"] += 1
+                else:
+                    results[name1]["ties"] += 1
+                    results[name2]["ties"] += 1
+                print(f"Result: {name1} {player1.score} - {player2.score} {name2}")
+                print(f"ELO: {name1} {player1.elo_rating:.1f}, {name2} {player2.elo_rating:.1f}")
+
     return players, results
 
-def display_rankings(players, results):
-    """Display final rankings and statistics"""
-    print(f"\n{'='*60}")
-    print("FINAL TOURNAMENT RESULTS")
-    print(f"{'='*60}")
-    
-    # Sort by ELO rating
-    players_sorted = sorted(players, key=lambda p: p.elo_rating, reverse=True)
-    
-    print(f"\n{'Rank':<4} {'Player':<25} {'ELO':<8} {'W-L-T':<10} {'Total Score':<12}")
-    print("-" * 65)
-    
-    for rank, player in enumerate(players_sorted, 1):
-        name = type(player).__name__
-        w = results[name]['wins']
-        l = results[name]['losses']
-        t = results[name]['ties']
-        total_score = results[name]['total_score']
-        
-        print(f"{rank:<4} {name:<25} {player.elo_rating:<8.1f} "
-              f"{w}-{l}-{t:<7} {total_score:<12}")
 
-def plot_elo_ratings(players):
-    """Create a bar chart of final ELO ratings"""
+def display_rankings(players: list[Player], results: dict[str, dict[str, int]]) -> None:
+    print(f"\n{'=' * 68}\nFINAL TOURNAMENT RESULTS\n{'=' * 68}")
+    print(f"{'Rank':<6}{'Player':<28}{'ELO':>9}{'W-L-T':>14}{'Total score':>15}")
+    print("-" * 72)
+    for rank, player in enumerate(sorted(players, key=lambda p: p.elo_rating, reverse=True), 1):
+        name = type(player).__name__
+        stats = results[name]
+        record = f"{stats['wins']}-{stats['losses']}-{stats['ties']}"
+        print(f"{rank:<6}{name:<28}{player.elo_rating:>9.1f}{record:>14}{stats['total_score']:>15}")
+
+
+def plot_elo_ratings(players: list[Player]) -> None:
     names = [type(player).__name__ for player in players]
     ratings = [player.elo_rating for player in players]
-    
-    plt.figure(figsize=(12, 8))
-    bars = plt.bar(names, ratings, color=['red' if 'Human' in name else 'blue' for name in names])
-    
-    # Add rating values on top of bars
+    colors = ["#e76f51" if name == "HumanPlayer" else "#4169e1" for name in names]
+    plt.figure(figsize=(max(9, len(players) * 1.1), 5.5))
+    bars = plt.bar(names, ratings, color=colors)
     for bar, rating in zip(bars, ratings):
-        plt.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 5,
-                f'{rating:.0f}', ha='center', va='bottom')
-    
-    plt.axhline(y=1200, color='gray', linestyle='--', alpha=0.7, label='Starting ELO (1200)')
-    plt.xlabel('Players')
-    plt.ylabel('ELO Rating')
-    plt.title('Final ELO Ratings - Prisoner\'s Dilemma Tournament')
-    plt.xticks(rotation=45, ha='right')
+        plt.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 5, f"{rating:.0f}", ha="center")
+    plt.axhline(1200, color="gray", linestyle="--", alpha=0.7, label="Starting ELO (1200)")
+    plt.xlabel("Player")
+    plt.ylabel("ELO rating")
+    plt.title("Final Prisoner's Dilemma Tournament Ratings")
+    plt.xticks(rotation=30, ha="right")
     plt.legend()
+    plt.grid(axis="y", alpha=0.25)
     plt.tight_layout()
-    plt.grid(axis='y', alpha=0.3)
     plt.show()
 
-def main():
-    print("Welcome to the Enhanced Prisoner's Dilemma Tournament!")
-    print("This tournament will pit different strategies against each other using ELO rankings.")
-    
-    # Available player types
-    player_classes = [
+
+def main() -> None:
+    print("Welcome to the Prisoner's Dilemma strategy tournament.")
+    player_classes: list[Type[Player]] = [
         TitForTatPlayer,
         TitForTatMixedPlayer,
         RandomPlayer,
@@ -340,42 +256,33 @@ def main():
         ForgivingTitForTatPlayer,
         RuthlessTitForTatPlayer,
         SuperForgivingPlayer,
-        SuperUnforgivingPlayer
+        SuperUnforgivingPlayer,
     ]
-    
-    # Ask if user wants to participate
+
     while True:
-        human_input = input("\nDo you want to participate as a human player? (y/n): ").lower().strip()
-        if human_input in ['y', 'yes']:
+        human_input = input("\nParticipate as a human player? (y/n): ").lower().strip()
+        if human_input in ("y", "yes"):
             include_human = True
             break
-        elif human_input in ['n', 'no']:
+        if human_input in ("n", "no"):
             include_human = False
             break
-        else:
-            print("Please enter 'y' for yes or 'n' for no.")
-    
-    # Get number of matches per pair
+        print("Please enter 'y' or 'n'.")
+
     while True:
         try:
-            matches = int(input("How many matches should each pair play? (recommended: 3-5): "))
+            matches = int(input("Matches per pair (recommended: 3-5): "))
             if matches > 0:
                 break
-            else:
-                print("Please enter a positive number.")
         except ValueError:
-            print("Please enter a valid number.")
-    
-    # Run tournament
+            pass
+        print("Enter a positive whole number.")
+
     players, results = run_tournament(player_classes, include_human, matches)
-    
-    # Display results
     display_rankings(players, results)
-    
-    # Plot results
     plot_elo_ratings(players)
-    
-    print(f"\nTournament completed! Check the graph for visual ELO rankings.")
+    print("\nTournament complete.")
+
 
 if __name__ == "__main__":
     main()

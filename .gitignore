@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+
+# Simulation charts
+*_vs_*.png
